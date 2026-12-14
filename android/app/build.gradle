@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.sirbigsad.orbittodo'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.sirbigsad.orbittodo'
+        minSdk 26
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
+        versionName "1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+    }
+    // The same key signs every build, so each new APK installs over the last one and keeps your tasks.
+    signingConfigs {
+        release {
+            storeFile file('../release.p12')
+            storeType 'pkcs12'
+            storePassword 'orbittodo'
+            keyAlias 'orbit'
+            keyPassword 'orbittodo'
+        }
+    }
+    buildTypes {
+        release { minifyEnabled false; signingConfig signingConfigs.release }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { checkReleaseBuilds false; abortOnError false }
+}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_about">Today\'s tasks. Tap a circle to finish one, or + to add one.</string>
+</resources>

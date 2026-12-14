@@ -1,0 +1,58 @@
+# Builds Orbit To-Do into an Android app (APK).
+# Every push checks the app's logic, builds the APK and posts it under "Releases".
+name: Build app
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the screens' scripts
+        run: node --check src/core.js && node --check src/app.js && node tests/check.js
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Put the Android project together
+        run: |
+          set -e
+          P=android/app/src/main
+          J=$P/java/com/sirbigsad/orbittodo
+          mkdir -p $J $P/assets/fonts $P/res
+          cp src/index.html src/style.css src/app.js src/core.js src/palettes.js $P/assets/
+          sed -i "s/__BUILD__/${GITHUB_RUN_NUMBER}/" $P/assets/app.js
+          cp android/java/*.java $J/
+          cp android/AndroidManifest.xml $P/
+          cp -r android/res/. $P/res/
+      - name: Bundle the Inter and Space Grotesk fonts
+        run: |
+          F=android/app/src/main/assets/fonts
+          curl -fsSL --retry 3 -o "$F/Inter.ttf" "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf" \
+            || echo "::warning::Could not download Inter; the app will use the phone's own font"
+          curl -fsSL --retry 3 -o "$F/SpaceGrotesk.ttf" "https://github.com/google/fonts/raw/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" \
+            || echo "::warning::Could not download Space Grotesk; headings will use Inter"
+          curl -fsSL --retry 3 -o "$F/OFL-Inter.txt" "https://github.com/google/fonts/raw/main/ofl/inter/OFL.txt" || true
+          curl -fsSL --retry 3 -o "$F/OFL-SpaceGrotesk.txt" "https://github.com/google/fonts/raw/main/ofl/spacegrotesk/OFL.txt" || true
+      - name: Build the APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk OrbitTodo.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OrbitTodo-apk
+          path: OrbitTodo.apk
+      - name: Post it under Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Orbit To-Do build ${{ github.run_number }}
+          body: "Phone: tap OrbitTodo.apk to download it, then open it to install. Updates install over the old version and keep your tasks."
+          files: OrbitTodo.apk
