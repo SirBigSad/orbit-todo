@@ -9,6 +9,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 
@@ -95,8 +97,16 @@ final class Alarms {
         b.setDescription("Keeps buzzing every few minutes until you act");
         b.enableVibration(true);
         b.setVibrationPattern(new long[] { 0, 350, 180, 350, 180, 600 });
+        // Plays as an alarm, so it is heard even when the phone is on silent.
+        NotificationChannel l = new NotificationChannel("nagloud", "Can't-miss, with sound on silent", NotificationManager.IMPORTANCE_HIGH);
+        l.setDescription("Keeps buzzing, and plays the alarm sound even on silent");
+        l.enableVibration(true);
+        l.setVibrationPattern(new long[] { 0, 350, 180, 350, 180, 600 });
+        l.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         nm.createNotificationChannel(a);
         nm.createNotificationChannel(b);
+        nm.createNotificationChannel(l);
     }
 
     private static Notification.Action action(Context c, String id, String what, String label) {
@@ -121,7 +131,7 @@ final class Alarms {
         channels(nm);
         String id = r.optString("id"), sub = r.optString("sub");
         boolean nag = r.optBoolean("nag");
-        Notification.Builder b = new Notification.Builder(c, nag ? "nag" : "remind")
+        Notification.Builder b = new Notification.Builder(c, nag ? (r.optBoolean("loud") ? "nagloud" : "nag") : "remind")
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(r.optString("title"))
                 .setContentText(nag ? "Can't-miss · " + sub : sub)

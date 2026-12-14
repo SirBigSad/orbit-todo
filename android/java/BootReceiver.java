@@ -9,5 +9,6 @@ public class BootReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         Alarms.schedule(c);
         TodoWidget.refresh(c);
+        Geo.sync(c);
     }
 }

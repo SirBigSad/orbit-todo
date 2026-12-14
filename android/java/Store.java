@@ -126,10 +126,12 @@ final class Store {
             if (i >= 0) a.remove(i);
             i = find(w, id);
             if (i >= 0) w.remove(i);
-            JSONObject d = s.optJSONObject("done");
-            String t = today();
-            int n = d != null && t.equals(d.optString("d")) ? d.optInt("n") : 0;
-            s.put("done", new JSONObject().put("d", t).put("n", n + 1));
+            if (!id.startsWith("h:")) { // a habit's reminder is not one of today's tasks
+                JSONObject d = s.optJSONObject("done");
+                String t = today();
+                int n = d != null && t.equals(d.optString("d")) ? d.optInt("n") : 0;
+                s.put("done", new JSONObject().put("d", t).put("n", n + 1));
+            }
             setSync(c, s);
         } catch (Exception ignored) { }
     }

@@ -9,6 +9,7 @@ android {
         targetSdk 34
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
         versionName "1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
     }
     // The same key signs every build, so each new APK installs over the last one and keeps your tasks.
     signingConfigs {
@@ -25,4 +26,13 @@ android {
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     lint { checkReleaseBuilds false; abortOnError false }
+}
+
+dependencies {
+    // Hands the camera a place to save the photo of a list.
+    implementation 'androidx.core:core:1.13.1'
+    // Reminders by place (arriving somewhere) and finding where you are when you save a place.
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
+    // Reads the writing in a photo, on the phone. The reading model ships inside the app.
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
 }

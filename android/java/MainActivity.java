@@ -4,9 +4,12 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -14,6 +17,9 @@ import android.os.Bundle;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.CalendarContract;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -25,9 +31,21 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.content.FileProvider;
+
+import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.location.Priority;
+import com.google.android.gms.tasks.CancellationTokenSource;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
@@ -37,13 +55,15 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     static final String ORIGIN = "https://orbit.todo";
     static final int BG = 0xFF08140F;
-    private static final int REQ_NOTIF = 21, REQ_EXPORT = 22, REQ_IMPORT = 23;
+    private static final int REQ_NOTIF = 21, REQ_EXPORT = 22, REQ_IMPORT = 23, REQ_CAL = 24, REQ_SCAN_CAM = 25, REQ_SCAN_PICK = 26, REQ_ATTACH = 27, REQ_LOC = 28, REQ_LOC_BG = 29;
     private static WeakReference<MainActivity> live = new WeakReference<>(null);
 
     private WebView web;
     private boolean ready;
     private String pendingOpen;
     private String exportText;
+    private Uri scanUri;
+    private boolean locateAfter;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override protected void onCreate(Bundle b) {
@@ -143,6 +163,7 @@ public class MainActivity extends Activity {
                 Store.setSync(MainActivity.this, new JSONObject(json));
                 Alarms.schedule(MainActivity.this);
                 TodoWidget.refresh(MainActivity.this);
+                Geo.sync(MainActivity.this);
             } catch (Exception ignored) { }
         }
 
@@ -185,10 +206,117 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> { try { startActivityForResult(i, REQ_EXPORT); } catch (Exception e) { said("No app on this phone can save the file"); } });
         }
 
+        // ----- the phone's calendar -----
+
+        @JavascriptInterface public boolean canCalendar() {
+            return checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface public void askCalendar() {
+            runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.READ_CALENDAR }, REQ_CAL));
+        }
+
+        /** Calendar events between two times, as [{ t, s, e, all }]. Only read, never changed. */
+        @JavascriptInterface public String events(double from, double to) {
+            JSONArray out = new JSONArray();
+            if (!canCalendar()) return "[]";
+            Uri.Builder b = CalendarContract.Instances.CONTENT_URI.buildUpon();
+            ContentUris.appendId(b, (long) from);
+            ContentUris.appendId(b, (long) to);
+            String[] cols = { CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY };
+            try (Cursor cur = getContentResolver().query(b.build(), cols, null, null, CalendarContract.Instances.BEGIN + " ASC")) {
+                while (cur != null && cur.moveToNext() && out.length() < 400) {
+                    out.put(new JSONObject().put("t", cur.getString(0) == null ? "" : cur.getString(0)).put("s", cur.getLong(1)).put("e", cur.getLong(2)).put("all", cur.getInt(3) == 1));
+                }
+            } catch (Exception ignored) { }
+            return out.toString();
+        }
+
+        // ----- scanning a list, attaching files -----
+
+        @JavascriptInterface public void scan(String mode) {
+            runOnUiThread(() -> {
+                try {
+                    if ("camera".equals(mode)) {
+                        File f = new File(getCacheDir(), "scan.jpg");
+                        scanUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                        Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, scanUri)
+                                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        i.setClipData(ClipData.newRawUri("scan", scanUri));
+                        startActivityForResult(i, REQ_SCAN_CAM);
+                    } else {
+                        startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_SCAN_PICK);
+                    }
+                } catch (Exception e) { said("camera".equals(mode) ? "No camera app was found" : "No photo app was found"); }
+            });
+        }
+
+        @JavascriptInterface public void attach() {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            runOnUiThread(() -> { try { startActivityForResult(i, REQ_ATTACH); } catch (Exception e) { said("No app on this phone can pick files"); } });
+        }
+
+        @JavascriptInterface public void openFile(String uri) {
+            runOnUiThread(() -> {
+                try {
+                    Uri u = Uri.parse(uri);
+                    startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, getContentResolver().getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                } catch (Exception e) { said("Could not open it. It may have been moved or deleted."); }
+            });
+        }
+
+        // ----- places -----
+
+        @JavascriptInterface public boolean canPlace() { return Geo.allowed(MainActivity.this); }
+
+        @JavascriptInterface public void askPlace() { runOnUiThread(() -> askLocation(false)); }
+
+        /** Finds where the phone is right now, to save as a place. */
+        @JavascriptInterface public void locate() { runOnUiThread(() -> { if (Geo.fine(MainActivity.this)) locateNow(); else askLocation(true); }); }
+
         @JavascriptInterface public void importFile() {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
             runOnUiThread(() -> { try { startActivityForResult(i, REQ_IMPORT); } catch (Exception e) { said("No app on this phone can open files"); } });
         }
+    }
+
+    private void askLocation(boolean thenLocate) {
+        locateAfter = thenLocate;
+        if (!Geo.fine(this)) {
+            requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, REQ_LOC);
+        } else if (Build.VERSION.SDK_INT >= 29 && !Geo.allowed(this)) {
+            requestPermissions(new String[] { Manifest.permission.ACCESS_BACKGROUND_LOCATION }, REQ_LOC_BG);
+        } else js("window.App&&App.placeResult(true)");
+    }
+
+    @SuppressLint("MissingPermission")
+    private void locateNow() {
+        try {
+            LocationServices.getFusedLocationProviderClient(this)
+                    .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, new CancellationTokenSource().getToken())
+                    .addOnSuccessListener(loc -> {
+                        try {
+                            if (loc == null) js("window.App&&App.located('{\"ok\":false}')");
+                            else js("window.App&&App.located(" + JSONObject.quote(new JSONObject().put("ok", true).put("lat", loc.getLatitude()).put("lng", loc.getLongitude()).toString()) + ")");
+                        } catch (Exception ignored) { }
+                    })
+                    .addOnFailureListener(e -> js("window.App&&App.located('{\"ok\":false}')"));
+        } catch (Throwable t) { js("window.App&&App.located('{\"ok\":false}')"); }
+    }
+
+    /** Reads the writing in a photo, on the phone, and hands the lines to the screens. */
+    private void readPhoto(Uri u) {
+        try {
+            InputImage img = InputImage.fromFilePath(this, u);
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(img)
+                    .addOnSuccessListener(text -> {
+                        JSONArray lines = new JSONArray();
+                        for (Text.TextBlock b : text.getTextBlocks()) for (Text.Line l : b.getLines()) lines.put(l.getText());
+                        js("window.App&&App.scanned(" + JSONObject.quote(lines.toString()) + ")");
+                    })
+                    .addOnFailureListener(e -> said("Could not read that photo"));
+        } catch (Throwable t) { said("Could not read that photo"); }
     }
 
     private void said(String msg) { js("window.App&&App.said(" + JSONObject.quote(msg) + ")"); }
@@ -201,6 +329,11 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
         if (req == REQ_NOTIF) js("window.App&&App.notifResult(" + (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) + ")");
+        else if (req == REQ_CAL) js("window.App&&App.calResult()");
+        else if (req == REQ_LOC) {
+            if (!Geo.fine(this)) { js(locateAfter ? "window.App&&App.located('{\"ok\":false,\"why\":\"denied\"}')" : "window.App&&App.placeResult(false)"); return; }
+            if (locateAfter) locateNow(); else askLocation(false);
+        } else if (req == REQ_LOC_BG) { Geo.sync(this); js("window.App&&App.placeResult(" + Geo.allowed(this) + ")"); }
     }
 
     @Override protected void onActivityResult(int req, int result, Intent data) {
@@ -214,6 +347,20 @@ public class MainActivity extends Activity {
                 o.write(text.getBytes(StandardCharsets.UTF_8));
                 said("Backup saved");
             } catch (Exception e) { said("Could not save the backup"); }
+        } else if (req == REQ_SCAN_CAM) {
+            if (result == RESULT_OK && scanUri != null) readPhoto(scanUri);
+        } else if (req == REQ_SCAN_PICK && u != null) {
+            readPhoto(u);
+        } else if (req == REQ_ATTACH && u != null) {
+            try {
+                try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+                String name = "File";
+                try (Cursor cur = getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                    if (cur != null && cur.moveToFirst() && cur.getString(0) != null) name = cur.getString(0);
+                } catch (Exception ignored) { }
+                String mime = getContentResolver().getType(u);
+                js("window.App&&App.attached(" + JSONObject.quote(new JSONObject().put("uri", u.toString()).put("name", name).put("mime", mime == null ? "" : mime).toString()) + ")");
+            } catch (Exception e) { said("Could not attach that file"); }
         } else if (req == REQ_IMPORT && u != null) {
             try {
                 String text = Store.read(getContentResolver().openInputStream(u));

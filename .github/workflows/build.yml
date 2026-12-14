@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check the screens' scripts
-        run: node --check src/core.js && node --check src/app.js && node tests/check.js
+        run: node --check src/core.js && node --check src/app.js && node --check src/more.js && node tests/check.js
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -26,7 +26,7 @@ jobs:
           P=android/app/src/main
           J=$P/java/com/sirbigsad/orbittodo
           mkdir -p $J $P/assets/fonts $P/res
-          cp src/index.html src/style.css src/app.js src/core.js src/palettes.js $P/assets/
+          cp src/index.html src/style.css src/app.js src/more.js src/core.js src/palettes.js $P/assets/
           sed -i "s/__BUILD__/${GITHUB_RUN_NUMBER}/" $P/assets/app.js
           cp android/java/*.java $J/
           cp android/AndroidManifest.xml $P/

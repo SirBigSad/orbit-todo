@@ -100,6 +100,39 @@ eq(C.streak(log.slice(1), now), 2, 'streak still counts if today has none yet');
 const w = C.weekStats(log, now);
 eq([w.done, w.onTime, w.per.map((x) => x.n), w.byList], [4, 75, [0, 0, 1, 0, 1, 1, 1], { work: 2, home: 2 }], 'week numbers');
 
+// habits
+const hb = { goal: 2, log: { '2026-12-13': 2, '2026-12-12': 2, '2026-12-11': 1, '2026-12-10': 2 } };
+eq(C.habitKept(hb, '2026-12-13'), true, 'habit kept when the count reaches the goal');
+eq(C.habitKept(hb, '2026-12-11'), false, 'habit not kept below the goal');
+eq(C.habitStreak(hb, '2026-12-13'), 2, 'habit streak');
+eq(C.habitStreak({ goal: 1, log: { '2026-12-12': 1, '2026-12-11': 1 } }, '2026-12-13'), 2, 'habit streak holds until today is over');
+const hm = C.habitMonth([{ goal: 1, log: { '2026-12-01': 1, '2026-12-02': 1 } }, { goal: 1, log: { '2026-12-01': 1 } }], '2026-12-03');
+eq([hm.days, hm.pct, hm.total], [[2, 1, 0], 50, 31], 'habit month squares and share kept');
+
+// routines
+eq(C.routineDue({ when: { unit: 'week', dow: 1 } }, '2026-12-14'), true, 'weekly routine on its day');
+eq(C.routineDue({ when: { unit: 'week', dow: 1 }, last: '2026-12-14' }, '2026-12-14'), false, 'a routine adds itself once a day');
+eq(C.routineDue({ when: { unit: 'weekday' } }, '2026-12-13'), false, 'weekday routine rests on Sunday');
+eq(C.routineDue({ when: { unit: 'month' } }, '2027-01-01'), true, 'monthly routine on the 1st');
+eq(C.routineDue({ when: null }, '2026-12-14'), false, 'a tap-only routine never adds itself');
+eq(C.routineLabel({ when: { unit: 'week', dow: 1 } }), 'Every Monday', 'routine label');
+
+// spreading out
+const many = [];
+for (let i = 0; i < 9; i++) many.push({ id: 'w' + i, due: '2026-12-16', time: i < 2 ? '09:00' : null });
+many.push({ id: 'x1', due: '2026-12-17' }, { id: 'x2', due: '2026-12-17' }, { id: 'x3', due: '2026-12-14' });
+const sp = C.spread(many, '2026-12-13');
+eq([sp.heavy, sp.n, sp.moves.length], ['2026-12-16', 9, 7], 'spreads the loose tasks off the packed day');
+eq(sp.moves.every((m) => m.id !== 'w0' && m.id !== 'w1'), true, 'tasks with a set time stay put');
+eq(C.spread(many.slice(0, 4), '2026-12-13'), null, 'a light week is left alone');
+
+// scanned lists
+eq(C.cleanLines(['- brake pads x2', '2. call Dana re: quote', '[ ] shop towels', '•', 'oil filters (6)', 'shop towels']), ['Brake pads x2', 'Call Dana re: quote', 'Shop towels', 'Oil filters (6)'], 'tidies scanned lines');
+
+// day plan
+eq([C.mins('09:30'), C.fromMins(570), C.durLabel(90), C.durLabel(30), C.durLabel(120)], [570, '09:30', '1h 30m', '30m', '2h'], 'time helpers');
+eq(C.reminders([{ id: 'n', title: 'N', due: '2026-12-14', time: '09:00', remind: 0, nag: true }], now, { nagLoud: true })[0].loud, true, 'sound on silent is passed along');
+
 // colors
 eq(P.THEMES.length, 12, 'twelve months of colors');
 eq(P.themeFor({ auto: true }, new Date(2027, 0, 1)).key, 'Jan', 'colors follow the month');

@@ -15,6 +15,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (r == null) return;
         Alarms.show(c, r);
         if (r.optBoolean("nag")) Store.moveRem(c, id, Alarms.nextNag(r));
+        else if (r.optBoolean("daily")) Store.moveRem(c, id, r.optLong("at") + 86400000L * Math.max(1, (System.currentTimeMillis() - r.optLong("at")) / 86400000L + 1));
         else Store.markFired(c, id);
         Alarms.schedule(c);
     }

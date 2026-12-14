@@ -27,17 +27,18 @@
     folder: 'M4 7h6l2 2h8v10H4z', focus: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4z', tomorrow: 'M4 12h14 M13 6l6 6-6 6',
     list: 'M9 6h11 M9 12h11 M9 18h11 M4 6h.5 M4 12h.5 M4 18h.5', note: 'M4 20l1-4L16 5l3 3L8 19z M14 7l3 3', flame: 'M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3 0-6 1-9z',
     warn: 'M12 7v6 M12 17v.5', dots: 'M5 12h.5 M12 12h.5 M19 12h.5', pause: 'M9 6v12 M15 6v12', play: 'M8 5l11 7-11 7z', skip: 'M6 6l8 6-8 6z M18 6v12',
-    up: 'M12 19V5 M6 11l6-6 6 6', share: 'M12 15V4 M8 8l4-4 4 4 M5 13v6h14v-6', chart: 'M5 20V10 M12 20V4 M19 20v-7'
+    up: 'M12 19V5 M6 11l6-6 6 6', share: 'M12 15V4 M8 8l4-4 4 4 M5 13v6h14v-6', chart: 'M5 20V10 M12 20V4 M19 20v-7', board: 'M4 5h4.5v14H4z M10 5h4.5v9H10z M16 5h4v11h-4z'
   };
   const LIST_ICONS = ['tag', 'work', 'home', 'cart', 'truck', 'wrench', 'money', 'book', 'heart', 'star', 'moon', 'folder'];
   const svg = (name, size, sw) => '<svg width="' + (size || 20) + '" height="' + (size || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 2) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[name] + '"></path></svg>';
 
   // ---------- what is kept ----------
   const KEY = 'orbit-todo';
-  const blank = () => ({ v: 1, tasks: [], lists: [], log: [], recent: [], focus: null,
-    prefs: { haptics: 'light', side: 'right', theme: { auto: true, month: 0, pattern: true }, lead: 15, nagEvery: 5, quietAt: '22:00' } });
+  const blank = () => ({ v: 1, tasks: [], lists: [], log: [], recent: [], focus: null, habits: [], routines: [], places: [],
+    prefs: { haptics: 'light', side: 'right', theme: { auto: true, month: 0, pattern: true }, lead: 15, nagEvery: 5, quietAt: '22:00', nagLoud: false } });
   let db = blank();
-  const ui = { screen: 'home', view: 'today', day: null, task: null, sheet: null, q: '', sf: 'all', add: '', rot: 0, anim: 'enter' };
+  const H = {}; // extra screens (more.js) hook in here
+  const ui = { screen: 'home', view: 'today', day: null, task: null, sheet: null, q: '', sf: 'all', add: '', rot: 0, anim: 'enter', up: 'week' };
 
   function seed() {
     const t = C.ymd(now());
@@ -77,6 +78,7 @@
     const pal = P.THEMES.map((t) => [t.bg, t.chip, t.chipb, t.dock, t.acc, t.on, t.soft, t.muted]);
     const w = db.tasks.filter((t) => !t.done && t.due && t.due <= lim).sort(C.sortTasks).slice(0, 40).map((t) => ({ id: t.id, t: t.title, d: t.due, tm: t.time || '', p: t.prio ? 1 : 0 }));
     const payload = { rem: C.reminders(db.tasks, n, db.prefs), w: w, done: { d: today, n: db.log.filter((l) => l.d === today).length }, pal: pal, theme: db.prefs.theme };
+    if (H.sync) H.sync(payload, n);
     try { Native.sync(JSON.stringify(payload)); } catch (e) { /* keep going */ }
   }
   function buzz(kind) { if (db.prefs.haptics !== 'off' && Native && Native.haptic) { try { Native.haptic(kind || 'tick', db.prefs.haptics); } catch (e) { /* ignore */ } } }
@@ -95,7 +97,7 @@
   }
   function midnight() {
     const n = new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 2);
-    setTimeout(() => { applyTheme(); render(); sync(); midnight(); }, Math.min(next - n, 2147000000));
+    setTimeout(() => { applyTheme(); if (H.tick) H.tick(); render(); sync(); midnight(); }, Math.min(next - n, 2147000000));
   }
 
   // ---------- tasks ----------
@@ -146,6 +148,7 @@
     let list = [];
     try { list = Native && Native.takeActions ? JSON.parse(Native.takeActions() || '[]') : []; } catch (e) { list = []; }
     list.forEach((a) => {
+      if (H.action && H.action(a)) return;
       const t = taskOf(a.id); if (!t || t.done) return;
       if (a.act === 'done') finish(t);
       else if (a.act === 'tomorrow') { const today = C.ymd(now()); t.due = C.addDays(t.due && t.due > today ? t.due : today, 1); }
@@ -239,6 +242,8 @@
   function homeHtml() {
     const n = now(), today = C.ymd(n), v = ui.view, l = listOf(v);
     if (!l && ['today', 'inbox', 'upcoming'].indexOf(v) < 0) { ui.view = 'today'; return homeHtml(); }
+    if (l && l.board && H.board) return H.board(l);
+    if (v === 'upcoming' && ui.up !== 'week' && H.upcoming) return H.upcoming();
     let open = db.tasks.filter((t) => !t.done && C.inView(t, v, n)).sort(C.sortTasks);
     const name = l ? l.name : cap(v);
     let h = '<div id="home" class="screen ' + ui.anim + '">' + patternHtml() + '<div class="page scroll" id="hs" style="padding-bottom:330px"><header class="top"><div class="titles"><span class="lbl acc">';
@@ -247,22 +252,22 @@
     if (v === 'today') {
       const done = db.log.filter((x) => x.d === today).length, total = done + open.length, circ = 2 * Math.PI * 24;
       h += '<button type="button" class="prog' + (total && !open.length ? ' full' : '') + '" data-act="stats" aria-label="' + done + ' of ' + total + ' done today. Open your week"><svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="24" fill="none" stroke="var(--chipb)" stroke-width="5"></circle><circle cx="30" cy="30" r="24" fill="none" stroke="var(--acc)" stroke-width="5" stroke-linecap="round" stroke-dasharray="' + (total ? circ * done / total : 0).toFixed(1) + ' ' + circ.toFixed(1) + '"></circle></svg><span>' + done + '/' + total + '</span></button>';
-    } else if (l) h += '<button type="button" class="round" data-act="editlist" data-id="' + l.id + '" aria-label="Change this list">' + svg('dots', 20, 3) + '</button>';
+    } else if (l) h += '<button type="button" class="round" data-act="boardon" data-id="' + l.id + '" aria-label="Show this list as a board">' + svg('board') + '</button><button type="button" class="round" data-act="editlist" data-id="' + l.id + '" aria-label="Change this list">' + svg('dots', 20, 3) + '</button>';
     h += '<button type="button" class="round" data-act="settings" aria-label="Settings">' + svg('gear') + '</button></header>';
 
     if (v === 'today') {
       const late = open.filter((t) => C.isLate(t, n)).length, st = C.streak(db.log, n);
       const nxt = open.find((t) => t.time && t.due === today && C.dueMs(t) > n.getTime());
-      h += '<div class="pills">' + (late ? '<span class="pill hot">' + svg('warn', 14, 2.4) + late + ' overdue</span>' : '') +
+      h += '<div class="pills">' + (late ? '<span class="pill hot">' + svg('warn', 14, 2.4) + late + ' overdue</span>' : '') + (H.pills ? H.pills() : '') +
         '<button type="button" class="pill" data-act="stats">' + svg(st ? 'flame' : 'chart', 14, 2.2) + (st ? st + '-day streak' : 'Your week') + '</button>' +
         (nxt ? '<span class="pill">' + svg('clock', 14, 2.2) + 'Next ' + C.timeLabel(nxt.time).replace(' AM', '').replace(' PM', '') + '</span>' : '') + '</div>';
     }
     if (v === 'upcoming') {
       const days = []; for (let i = 1; i <= 7; i++) days.push(C.addDays(today, i));
-      h += '<div class="daystrip">' + days.map((d) => {
+      h += (H.upTop ? H.upTop() : '') + '<div class="daystrip">' + days.map((d) => {
         const c = open.filter((t) => t.due === d).length, dt = C.fromYmd(d);
         return '<button type="button" class="dayc' + (ui.day === d ? ' on' : '') + (c >= 8 ? ' heavy' : '') + '" data-act="day" data-d="' + d + '" aria-label="' + cap(C.DOW[dt.getDay()]) + ', ' + c + ' tasks"><span class="n">' + c + '</span><span class="bar" style="height:' + (6 + Math.min(c, 10) * 4) + 'px"></span><span class="w">' + C.DOW[dt.getDay()].slice(0, 3) + '</span><span class="d">' + dt.getDate() + '</span></button>';
-      }).join('') + '</div>';
+      }).join('') + '</div>' + (H.upNote ? H.upNote() : '');
       if (ui.day) open = open.filter((t) => t.due === ui.day);
     }
 
@@ -319,7 +324,7 @@
   }
   function addMore(p, chips) {
     if (ui.add.trim()) return chips ? '<span class="lbl acc sec">Orbit understood</span><div class="chips">' + chips + '</div>' : '';
-    return '<span class="lbl sec">It also understands</span><div class="card">' + EXAMPLES.map((e) => '<div class="line"><button type="button" class="ex" data-act="example" data-t="' + esc(e[0]) + '"><span>' + esc(e[0]) + '</span><span>' + esc(e[1]) + '</span></button></div>').join('') + '</div>';
+    return (H.addExtras ? H.addExtras() : '') + '<span class="lbl sec">It also understands</span><div class="card">' + EXAMPLES.map((e) => '<div class="line"><button type="button" class="ex" data-act="example" data-t="' + esc(e[0]) + '"><span>' + esc(e[0]) + '</span><span>' + esc(e[1]) + '</span></button></div>').join('') + '</div>';
   }
   function updateAdd() {
     const p = parsedAdd();
@@ -364,6 +369,7 @@
     h += '<div class="line"><span class="k">' + svg('bell', 18) + 'Remind</span><span class="v' + (t.time && t.remind != null ? '' : ' off') + '">' + (t.time ? C.remindLabel(t.remind) : 'Needs a time') + '</span>' + (t.time ? '<select id="dremind" aria-label="Remind">' + REMINDS.map((r) => '<option value="' + (r == null ? 'off' : r) + '"' + (r === t.remind ? ' selected' : '') + '>' + C.remindLabel(r) + '</option>').join('') + '</select>' : '') + '</div>' +
       '<div class="line"><span class="k">' + svg('repeat', 18) + 'Repeat</span><span class="v' + (t.repeat ? '' : ' off') + '">' + C.repeatLabel(t.repeat) + '</span><select id="drepeat" aria-label="Repeat">' + REPEATS.map((r) => '<option value="' + r[0] + '"' + (r[0] === repeatKey(t.repeat) ? ' selected' : '') + '>' + r[1] + '</option>').join('') + '</select></div>' +
       '<div class="line"><span class="k">' + svg('warn', 18, 2.4) + '<span>Can\'t-miss<span class="sub">Buzzes every ' + db.prefs.nagEvery + ' minutes until you act</span></span></span><span class="v">' + sw(t.nag, 'nag', "Can't-miss") + '</span></div></div>';
+    if (H.detail) h += H.detail(t);
     h += '<span class="lbl sec' + (steps.length ? ' acc' : '') + '">Steps' + (steps.length ? ' · ' + steps.filter((s) => s.done).length + ' of ' + steps.length : '') + '</span><div class="card">' +
       steps.map((s, i) => '<div class="step' + (s.done ? ' on' : '') + '"><button type="button" class="chk' + (s.done ? ' on' : '') + '" data-act="step" data-i="' + i + '" aria-label="' + (s.done ? 'Mark not done: ' : 'Mark done: ') + esc(s.t) + '"><i>' + svg('check', 11, 4) + '</i></button><span class="st">' + esc(s.t) + '</span><button type="button" class="x" data-act="stepdel" data-i="' + i + '" aria-label="Remove this step">' + svg('x', 16) + '</button></div>').join('') +
       '<div class="step"><span class="chk" aria-hidden="true" style="color:var(--muted)">' + svg('plus', 18) + '</span><input id="stepin" placeholder="Add a step" aria-label="Add a step" enterkeyhint="done"></div></div>' +
@@ -482,6 +488,7 @@
         '<div class="line"><span class="k">Remind me</span><span class="v">' + C.remindLabel(p.lead) + '</span><select id="plead" aria-label="Remind me">' + [0, 5, 15, 30, 60].map((r) => '<option value="' + r + '"' + (r === p.lead ? ' selected' : '') + '>' + C.remindLabel(r) + '</option>').join('') + '</select></div>' +
         '<div class="line"><span class="k">Can\'t-miss buzzes every</span><span class="v">' + p.nagEvery + ' min</span><select id="pnag" aria-label="Can\'t-miss buzzes every">' + [2, 5, 10, 15, 30].map((r) => '<option value="' + r + '"' + (r === p.nagEvery ? ' selected' : '') + '>' + r + ' minutes</option>').join('') + '</select></div>' +
         '<div class="line"><span class="k">and stops for the night at</span><span class="v">' + C.timeLabel(p.quietAt) + '</span><input type="time" id="pquiet" aria-label="Stops for the night at" value="' + p.quietAt + '"></div></div>' +
+        '<div class="card" style="margin-top:8px"><div class="line"><span class="k"><span>Sound even on silent<span class="sub">For can\'t-miss reminders only</span></span></span><span class="v">' + sw(p.nagLoud, 'nagloud', 'Sound even on silent') + '</span></div></div>' +
         '<span class="lbl">Backup</span><div class="card"><div class="line"><button type="button" class="ex" data-act="export"><span style="font:500 14px/1 Inter,sans-serif">Save a backup file</span><span>Everything, in one file</span></button></div><div class="line"><button type="button" class="ex" data-act="import"><span style="font:500 14px/1 Inter,sans-serif">Bring a backup back</span><span>Replaces what is here</span></button></div></div>' +
         '<p style="font-size:12px;color:var(--muted);margin:16px 4px 0;line-height:1.5">Everything stays on this phone. Orbit To-Do ' + (BUILD.indexOf('BUILD') >= 0 ? 'test' : 'build ' + BUILD) + '.</p>';
     } else if (s.kind === 'colors') {
@@ -499,7 +506,7 @@
         '<button type="button" class="big" style="margin-top:22px" data-act="lsave">Save</button>' + (l ? '<button type="button" class="big ghost" style="margin-top:10px;color:var(--red)" data-act="ldelete">Delete this list. Its tasks go to Inbox.</button>' : '');
     } else if (s.kind === 'confirm') {
       b = '<h2>' + esc(s.title) + '</h2><p style="font-size:14px;line-height:1.5;color:var(--soft);margin:0 4px 20px">' + esc(s.text) + '</p><button type="button" class="big" data-act="confirmyes">' + esc(s.yes) + '</button><button type="button" class="big ghost" style="margin-top:10px" data-act="closesheet">Cancel</button>';
-    }
+    } else if (SHEETS[s.kind]) b = SHEETS[s.kind](s);
     return '<div class="shade" data-act="closesheet"></div><div class="sheet scroll" id="sheet" role="dialog" aria-modal="true">' + b + '</div>';
   }
   function openSheet(s) { ui.sheet = s; renderSheet(true); }
@@ -512,16 +519,19 @@
   function closeSheet() { ui.sheet = null; const h = $('#sheethost'); if (h) h.innerHTML = ''; }
 
   // ---------- drawing ----------
+  const SCREENS = { home: homeHtml, add: addHtml, detail: detailHtml, focus: focusHtml, nag: nagHtml, search: searchHtml, stats: statsHtml }, SHEETS = {};
   function render() {
     closePetals(); document.body.classList.toggle('left', db.prefs.side === 'left');
     const hs = $('#hs'), keep = hs && ui.screen === 'home' && ui.anim === '' ? hs.scrollTop : 0;
-    const html = { home: homeHtml, add: addHtml, detail: detailHtml, focus: focusHtml, nag: nagHtml, search: searchHtml, stats: statsHtml }[ui.screen]();
+    const html = (SCREENS[ui.screen] || homeHtml)();
     $('#app').innerHTML = html + '<div id="sheethost">' + sheetHtml() + '</div>';
     if (ui.anim === '') { const sc = $('.screen'); if (sc) sc.classList.add('noanim'); if ($('#sheet')) { $('#sheet').style.animation = 'none'; $('.shade').style.animation = 'none'; } }
     if (keep && $('#hs')) $('#hs').scrollTop = keep;
     grow($('#dtitle')); grow($('#dnote'));
     if (ui.screen === 'add') { const ta = $('#addta'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
     if (ui.screen === 'search' && !ui.q && ui.sf === 'all' && ui.anim === 'enter') $('#sq').focus();
+    $('#toast').classList.toggle('up', ui.screen !== 'home');
+    if (H.after) H.after();
     ui.anim = '';
   }
   function go(screen, anim) { if (screen !== 'home') { clearTimeout(toastT); $('#toast').hidden = true; } ui.screen = screen; ui.anim = anim || 'enter'; ui.sheet = null; render(); }
@@ -541,6 +551,8 @@
     PETALS.forEach((p, i) => { h += '<button type="button" class="pet" data-act="pet" data-p="' + p[0] + '" style="left:' + pts[i].x + 'px;top:' + pts[i].y + 'px;--fx:' + (cx - pts[i].x) + 'px;--fy:' + (cy - pts[i].y) + 'px;animation-delay:' + i * 28 + 'ms">' + svg(p[2], 20, 2.2) + p[1] + '</button>'; });
     h += '<div class="pethint" style="top:' + (below ? cy + 170 : Math.max(40, cy - 190)) + 'px">Slide to one, then let go</div><div class="dropdel" id="dropdel">' + svg('trash', 18) + 'Drag down here to delete</div>';
     box.innerHTML = h; box.insertBefore(clone, box.children[1]);
+    const strip = $('.daystrip');
+    if (strip && strip.getBoundingClientRect().top > 60) { const sr = strip.getBoundingClientRect(), sc = strip.cloneNode(true); sc.id = 'petdays'; sc.style.cssText = 'position:absolute;z-index:40;margin:0;left:' + sr.left + 'px;top:' + sr.top + 'px;width:' + sr.width + 'px'; box.appendChild(sc); }
     $('#app').appendChild(box);
     pet = { id: id, pts: pts, hot: null };
     buzz('heavy');
@@ -549,6 +561,7 @@
     if (!pet) return null;
     const d = $('#dropdel').getBoundingClientRect();
     if (y >= d.top - 12) return 'delete';
+    const pd = $('#petdays'); if (pd) { const r = pd.getBoundingClientRect(); if (y >= r.top - 8 && y <= r.bottom + 8) { const c = $$('.dayc', pd).find((b) => { const q = b.getBoundingClientRect(); return x >= q.left - 3 && x <= q.right + 3; }); if (c) return 'day:' + c.dataset.d; } }
     let best = null, bd = 46 * 46;
     pet.pts.forEach((p) => { const q = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y); if (q < bd) { bd = q; best = p.act; } });
     return best;
@@ -558,6 +571,7 @@
     pet.hot = a; buzz('tick');
     $$('.pet').forEach((b) => b.classList.toggle('hot', b.dataset.p === a));
     $('#dropdel').classList.toggle('hot', a === 'delete');
+    $$('#petdays .dayc').forEach((b) => b.classList.toggle('on', 'day:' + b.dataset.d === a));
   }
   function closePetals() { const b = $('#pets'); if (b) b.remove(); pet = null; }
   function runPetal(a) {
@@ -569,6 +583,7 @@
     else if (a === 'delete') { remove(id); render(); }
     else if (a === 'move') openSheet({ kind: 'picklist', id: id });
     else if (a === 'focus') startFocus(id);
+    else if (a.indexOf('day:') === 0) { const t = taskOf(id), s = snap(); t.due = a.slice(4); save(); render(); toast('Moved to ' + C.dayLabel(t.due, now()), () => restore(s)); }
   }
 
   // ---------- touches: tap, hold, swipe, spin ----------
@@ -624,6 +639,8 @@
   }
   document.addEventListener('pointerup', (e) => endTouch(e, false));
   document.addEventListener('pointercancel', (e) => endTouch(e, true));
+  // Once a hold, a swipe or a drag has started, the page must not scroll under the finger.
+  document.addEventListener('touchmove', (e) => { if ((pet || window.ORBIT.lock || (touch && (touch.mode === 'hold' || touch.mode === 'swipe' || touch.moved))) && e.cancelable) e.preventDefault(); }, { passive: false });
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('.row, .bub, .pet')) e.preventDefault(); });
 
   // ---------- what each tap does ----------
@@ -638,6 +655,7 @@
     closesheet() { closeSheet(); },
     closepets() { closePetals(); },
     pet(d) { runPetal(d.p); },
+    boardon(d) { const l = listOf(d.id); l.board = true; save(); buzz('click'); go('home'); },
     day(d) { buzz('tick'); ui.day = ui.day === d.d ? null : d.d; render(); },
     open(d) { buzz('tick'); if (ui.screen === 'search') remember(); ui.task = d.id; go('detail'); },
     toggle(d, el) {
@@ -680,6 +698,7 @@
     // settings
     haptics(d) { db.prefs.haptics = d.v; save(); buzz('click'); renderSheet(); },
     side(d) { db.prefs.side = d.v; save(); buzz('click'); render(); },
+    nagloud() { db.prefs.nagLoud = !db.prefs.nagLoud; save(); buzz('click'); renderSheet(); },
     colors() { openSheet({ kind: 'colors' }); },
     tauto() { const p = db.prefs.theme; p.auto = !p.auto; if (!p.auto) p.month = now().getMonth() + 1; save(); applyTheme(); buzz('click'); render(); },
     tpattern() { db.prefs.theme.pattern = !db.prefs.theme.pattern; save(); buzz('click'); render(); },
@@ -752,7 +771,7 @@
       if (ui.view !== 'today') { ui.view = 'today'; go('home', 'back'); return true; }
       return false;
     },
-    resume() { applyActions(); applyTheme(); ui.anim = ''; if (ui.screen === 'home' || ui.screen === 'stats') render(); sync(); },
+    resume() { applyActions(); if (H.tick) H.tick(); applyTheme(); ui.anim = ''; if (ui.screen === 'home' || ui.screen === 'stats') render(); sync(); },
     open(json) {
       let o = {}; try { o = JSON.parse(json || '{}'); } catch (e) { o = {}; }
       applyActions();
@@ -771,6 +790,11 @@
     said(msg) { toast(msg); }
   };
 
-  load(); applyActions(); applyTheme(); render(); sync(); midnight();
+  // What more.js builds on.
+  window.ORBIT = { get db() { return db; }, set db(v) { db = v; }, ui: ui, H: H, A: A, SCREENS: SCREENS, SHEETS: SHEETS, IC: IC, Native: Native, $: $, $$: $$, esc: esc, now: now, uid: uid, cap: cap, svg: svg,
+    save: save, render: render, go: go, toast: toast, buzz: buzz, snap: snap, restore: restore, taskOf: taskOf, listOf: listOf, newTask: newTask, finish: finish, complete: complete,
+    rowHtml: rowHtml, emptyHtml: emptyHtml, metaOf: metaOf, wheelHtml: wheelHtml, patternHtml: patternHtml, openSheet: openSheet, closeSheet: closeSheet, renderSheet: renderSheet, seg: seg, sw: sw, theme: theme, leftToday: leftToday, party: party,
+    lock: false, eat() { eat = Date.now(); }, busy() { return !!(pet || touch); },
+    boot() { load(); applyActions(); if (H.tick) H.tick(); applyTheme(); render(); sync(); midnight(); } };
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !Native) window.App.resume(); });
 })();

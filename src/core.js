@@ -236,7 +236,7 @@
         else if (t.nag) at = t0 + 60000;
         else return;
       }
-      out.push({ id: t.id, title: t.title, sub: timeLabel(t.time), at: at, due: due, nag: !!t.nag, every: (prefs && prefs.nagEvery) || 5, quiet: (prefs && prefs.quietAt) || '22:00' });
+      out.push({ id: t.id, title: t.title, sub: timeLabel(t.time), at: at, due: due, nag: !!t.nag, every: (prefs && prefs.nagEvery) || 5, quiet: (prefs && prefs.quietAt) || '22:00', loud: !!(t.nag && prefs && prefs.nagLoud) });
     });
     return out.sort((a, b) => a.at - b.at);
   }
@@ -264,9 +264,86 @@
     return { start: start, end: today, per: per, done: done, onTime: done ? Math.round(onTime * 100 / done) : null, best: best, byList: byList, streak: streak(log, now) };
   }
 
+  // ---------- habits ----------
+  // A habit: { goal: times a day, log: { 'YYYY-MM-DD': times done } }.
+  const habitKept = (h, d) => ((h.log && h.log[d]) || 0) >= (h.goal || 1);
+  function habitStreak(h, today) {
+    let d = today, n = 0;
+    if (!habitKept(h, d)) d = addDays(d, -1);
+    while (habitKept(h, d)) { n++; d = addDays(d, -1); }
+    return n;
+  }
+  // For the month so far: each day is 2 (every habit kept), 1 (some) or 0 (none), plus the share kept overall.
+  function habitMonth(habits, today) {
+    const first = today.slice(0, 8) + '01', days = [], hs = habits.filter((h) => h.made == null || ymd(new Date(h.made)) <= today);
+    let kept = 0, poss = 0;
+    for (let d = first; d <= today; d = addDays(d, 1)) {
+      const live = hs.filter((h) => h.made == null || ymd(new Date(h.made)) <= d), k = live.filter((h) => habitKept(h, d)).length;
+      days.push(!live.length || k === 0 ? 0 : k === live.length ? 2 : 1); kept += k; poss += live.length;
+    }
+    return { days: days, pct: poss ? Math.round(kept * 100 / poss) : null, total: new Date(fromYmd(first).getFullYear(), fromYmd(first).getMonth() + 1, 0).getDate() };
+  }
+
+  // ---------- routines ----------
+  // when: null (only when tapped) or { unit: 'day' | 'weekday' | 'week' | 'month', dow }. Is it due to add itself on this date?
+  function routineDue(r, d) {
+    const w = r.when; if (!w || r.last === d) return false;
+    const dt = fromYmd(d), day = dt.getDay();
+    if (w.unit === 'day') return true;
+    if (w.unit === 'weekday') return day >= 1 && day <= 5;
+    if (w.unit === 'week') return day === (w.dow == null ? 1 : w.dow);
+    return dt.getDate() === 1;
+  }
+  function routineLabel(r) {
+    const w = r.when; if (!w) return 'Only when you tap';
+    if (w.unit === 'day') return 'Every day';
+    if (w.unit === 'weekday') return 'Every weekday';
+    if (w.unit === 'week') return 'Every ' + DOW[w.dow == null ? 1 : w.dow][0].toUpperCase() + DOW[w.dow == null ? 1 : w.dow].slice(1);
+    return 'The 1st of each month';
+  }
+
+  // ---------- spreading out a packed day ----------
+  // Over the next 7 days: if one day has 6 or more tasks and at least 3 more than the lightest day, suggest moving the
+  // loose ones (no set time, not repeating, not high priority) to the lightest days until things are even.
+  function spread(tasks, today) {
+    const days = []; for (let i = 1; i <= 7; i++) days.push(addDays(today, i));
+    const count = {}; days.forEach((d) => { count[d] = 0; });
+    const open = tasks.filter((t) => !t.done && t.due && count[t.due] != null);
+    open.forEach((t) => { count[t.due]++; });
+    const heavy = days.slice().sort((a, b) => count[b] - count[a])[0], light0 = days.slice().sort((a, b) => count[a] - count[b])[0];
+    if (count[heavy] < 6 || count[heavy] - count[light0] < 3) return null;
+    const before = count[heavy], lightBefore = count[light0], moves = [];
+    const loose = open.filter((t) => t.due === heavy && !t.time && !t.repeat && !t.prio);
+    for (let i = loose.length - 1; i >= 0; i--) {
+      const light = days.slice().sort((a, b) => count[a] - count[b] || (a < b ? -1 : 1))[0];
+      if (count[heavy] - count[light] < 2) break;
+      moves.push({ id: loose[i].id, to: light }); count[heavy]--; count[light]++;
+    }
+    return moves.length ? { heavy: heavy, n: before, light: light0, lightN: lightBefore, moves: moves } : null;
+  }
+
+  // ---------- a scanned list ----------
+  // Tidies the lines read from a photo: drops bullets, boxes and numbering, and anything too short to be a task.
+  function cleanLines(lines) {
+    const out = [];
+    (lines || []).forEach((l) => {
+      let s = String(l || '').replace(/^\s*(?:[-–—•·*○●▪□☐☑✓✔]+|\[[ xX]?\]|\(?\d{1,2}[.)]|[a-zA-Z][.)])\s*/, '').replace(/\s+/g, ' ').trim();
+      if (s.replace(/[^A-Za-z0-9]/g, '').length < 2) return;
+      s = s[0].toUpperCase() + s.slice(1);
+      if (out.indexOf(s) < 0) out.push(s);
+    });
+    return out.slice(0, 40);
+  }
+
+  // ---------- the day plan ----------
+  const mins = (hm2) => { const p = String(hm2).split(':').map(Number); return p[0] * 60 + p[1]; };
+  const fromMins = (m) => pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60);
+  function durLabel(m) { const h = Math.floor(m / 60), r = m % 60; return (h ? h + 'h' : '') + (h && r ? ' ' : '') + (r || !h ? r + 'm' : ''); }
+
   const C = { DOW: DOW, MON: MON, pad: pad, ymd: ymd, fromYmd: fromYmd, addDays: addDays, addMonths: addMonths, dayDiff: dayDiff, hm: hm, dueMs: dueMs, isLate: isLate,
     timeLabel: timeLabel, dayLabel: dayLabel, whenLabel: whenLabel, repeatLabel: repeatLabel, remindLabel: remindLabel,
-    parse: parse, nextDue: nextDue, nextWeekday: nextWeekday, inView: inView, sortTasks: sortTasks, reminders: reminders, streak: streak, weekStats: weekStats };
+    parse: parse, nextDue: nextDue, nextWeekday: nextWeekday, inView: inView, sortTasks: sortTasks, reminders: reminders, streak: streak, weekStats: weekStats,
+    habitKept: habitKept, habitStreak: habitStreak, habitMonth: habitMonth, routineDue: routineDue, routineLabel: routineLabel, spread: spread, cleanLines: cleanLines, mins: mins, fromMins: fromMins, durLabel: durLabel };
   if (typeof window !== 'undefined') window.CORE = C;
   if (typeof module !== 'undefined') module.exports = C;
 })();
